@@ -11,5 +11,9 @@ if ! python -c "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), 
 fi
 [ -f ~/kjokken/kjokken.py ] && cp ~/kjokken/kjokken.py ~/kjokken/forrige.py
 mv "$NY" ~/kjokken/kjokken.py
+if curl -fsSL -H "Accept: application/vnd.github.raw" "$API/start.sh" -o ~/start-ny.sh && bash -n ~/start-ny.sh; then
+  [ -f ~/start.sh ] && cp ~/start.sh ~/start-forrige.sh
+  chmod +x ~/start-ny.sh && mv ~/start-ny.sh ~/start.sh
+fi
 echo "Oppdatert. Starter ..."
 exec ~/start.sh
