@@ -7,6 +7,7 @@ En Android-telefon med Termux kjører serveren og caster siden med `catt`.
 - `src/index.html`: siden på skjermen
 - `src/admin.html`: oppsett fra mobilen (`/admin`)
 - `kjokken.py`: ferdig bygget fil. Ikke rediger den; endre i `src/` og kjør `python3 build.py`
+- `docs/`: handlelisten på mobilen, publisert med GitHub Pages. QR-koden på skjermen åpner den
 - `oppdater.sh`: henter siste `kjokken.py` på telefonen og starter på nytt
 
 Oppskrifter, handleliste og sted ligger i `data.json` på telefonen og er ikke med her.

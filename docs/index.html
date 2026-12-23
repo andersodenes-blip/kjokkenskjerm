@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#d6ddcf">
+<meta name="robots" content="noindex">
+<title>Handleliste</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: #d6ddcf; color: #23492f; font: 600 18px Manrope, Roboto, system-ui, sans-serif;
+         padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
+  button, input { font: inherit; color: inherit; }
+  header { position: sticky; top: 0; background: #d6ddcf; padding: 18px 0 12px; z-index: 2; }
+  .top { display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 28px; font-weight: 800; margin: 0; }
+  #share { border: 0; background: #c3cebb; border-radius: 12px; padding: 11px 16px; font-weight: 700; font-size: 16px; }
+  #left { margin: 4px 0 10px; font-size: 16px; color: #456150; }
+  #bar { height: 8px; border-radius: 4px; background: #bcc7b4; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #2c5a3e; border-radius: 4px; transition: width .25s; }
+  h2 { font-size: 15px; font-weight: 700; color: #456150; margin: 20px 0 8px; }
+  .it { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 10px 16px; margin-bottom: 6px;
+        text-align: left; font-size: 20px; font-weight: 700; background: #e8ede2; border: 1px solid #bcc7b4; border-radius: 14px; overflow-wrap: anywhere; }
+  .box { flex: none; width: 28px; height: 28px; border: 2px solid #2c5a3e; border-radius: 9px; display: grid; place-items: center; }
+  .it.on { background: none; font-weight: 600; text-decoration: line-through; color: #587062; }
+  .it.on .box { background: #2c5a3e; }
+  .it.on .box::after { content: ""; width: 7px; height: 13px; margin-top: -4px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+  #empty { padding: 28px 0; line-height: 1.5; }
+  form { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; background: #d6ddcf; border-top: 1px solid #bcc7b4;
+         padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  #new { flex: 1; min-width: 0; padding: 14px 16px; border: 1px solid #9fae98; border-radius: 14px; background: #f0f3ec; }
+  #new::placeholder { color: #587062; }
+  form button { border: 0; border-radius: 14px; background: #2c5a3e; color: #fff; padding: 0 20px; font-weight: 700; }
+  :focus-visible { outline: 3px solid #2c5a3e; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>Handleliste</h1><button id="share">Del</button></div>
+  <div id="left" aria-live="polite"></div>
+  <div id="bar"><div id="fill"></div></div>
+</header>
+<main id="list"></main>
+<form id="f"><input id="new" placeholder="Legg til vare" aria-label="Legg til vare" maxlength="40" autocomplete="off" enterkeyhint="done"><button>Legg til</button></form>
+<script>
+// Lista ligger i lenken etter #, som aldri sendes til noen server. Avkryssingen lagres bare paa mobilen.
+var KEY = "handleliste", S = { src: "", items: [] };
+// Rekkefolgen foelger en vanlig butikkrunde. Foerste treff vinner.
+var ORDER = ["Frukt og grønt", "Brød", "Kjøtt og fisk", "Meieri og egg", "Tørrvarer", "Drikke", "Frys", "Hus og hygiene", "Annet"];
+var RULES = [
+  ["Frys", /frosne|frossen|frys|iskrem|^is$/],
+  ["Hus og hygiene", /papir|tørkerull|oppvask|vaskemid|såpe|sjampo|shampo|tannkrem|tannbørst|bleie|batteri|pose|folie|tøymyk|deodorant|lyspær|stearin|telys|serviett|bind|klut/],
+  ["Drikke", /juice|brus|cola|farris|øl$|^øl|vin$|mineralvann|saft|energidrikk|pepsi|solo/],
+  ["Tørrvarer", /hermet|boks|kaffe|te$|pasta|spagetti|ris$|mel$|sukker|havregryn|müsli|musli|frokostblanding|olje|krydder|kakao|gjær|bakepulver|ketchup|sennep|syltetøy|suppe|saus|taco|tortilla|nudler|linser|bønner|kikert|nøtter|mandler|sjokolade|potetgull|chips|kjeks|honning|salt|pepper|buljong|majones|peanøtt|rosin/],
+  ["Brød", /brød|rundstykk|lompe|lefse|baguett|bolle|knekke/],
+  ["Kjøtt og fisk", /kjøtt|deig|kylling|bacon|pølse|skinke|salami|biff|svin|lam|ribbe|laks|torsk|fisk|reker|sei|makrell|leverpostei|kalkun|pinne|karbonade|burger|pålegg/],
+  ["Meieri og egg", /melk|smør|ost$|^ost|ost |egg$|^egg|fløte|rømme|yoghurt|yogurt|kesam|kremfraiche|crème|creme|margarin|skyr|parmesan|mozzarella|feta/],
+  ["Frukt og grønt", /eple|banan|appelsin|sitron|lime|druer|pære|bær|tomat|agurk|salat|løk|potet|gulr|paprika|brokkoli|blomkål|kål|sopp|avokado|squash|ingefær|urter|basilikum|persille|koriander|mais|klementin|mango|melon|spinat|chili|frukt|grønnsak|purre|selleri|dill/]
+];
+function group(n) { n = n.toLowerCase(); for (var i = 0; i < RULES.length; i++) if (RULES[i][1].test(n)) return RULES[i][0]; return "Annet"; }
+function $(i) { return document.getElementById(i); }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function load() {
+  try { S = JSON.parse(localStorage.getItem(KEY)) || S; } catch (e) {}
+  var h = location.hash.slice(1);
+  if (h && h !== S.src) {
+    var names = [];
+    try { names = h.split(",").map(decodeURIComponent).filter(Boolean); } catch (e) {}
+    if (names.length) { S = { src: h, items: names.map(function (n) { return { n: n, on: false }; }) }; save(); }
+  }
+  draw();
+}
+function row(it) {
+  var b = document.createElement("button"), x = document.createElement("span"), t = document.createElement("span");
+  b.className = "it" + (it.on ? " on" : ""); b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", it.on);
+  x.className = "box"; t.textContent = it.n; b.appendChild(x); b.appendChild(t);
+  b.onclick = function () { it.on = !it.on; save(); draw(); };
+  return b;
+}
+function draw() {
+  var box = $("list"), open = S.items.filter(function (i) { return !i.on; }), done = S.items.filter(function (i) { return i.on; });
+  box.innerHTML = "";
+  function sec(title, arr) {
+    if (!arr.length) return;
+    var h = document.createElement("h2"); h.textContent = title; box.appendChild(h);
+    arr.forEach(function (i) { box.appendChild(row(i)); });
+  }
+  ORDER.forEach(function (g) { sec(g, open.filter(function (i) { return group(i.n) === g; })); });
+  sec("I kurven", done);
+  $("left").textContent = !S.items.length ? "" : open.length ? open.length + " igjen av " + S.items.length : "Alt er i kurven";
+  $("fill").style.width = (S.items.length ? 100 * done.length / S.items.length : 0) + "%";
+  $("share").style.visibility = open.length ? "visible" : "hidden";
+  if (!S.items.length) box.innerHTML = '<div id="empty">Lista er tom. Skann koden på kjøkkenskjermen, eller legg til en vare nederst.</div>';
+}
+$("f").onsubmit = function (e) {
+  e.preventDefault();
+  var n = $("new").value.trim(); if (!n) return;
+  var hit = S.items.filter(function (i) { return i.n.toLowerCase() === n.toLowerCase(); })[0];
+  if (hit) hit.on = false; else S.items.push({ n: n.charAt(0).toUpperCase() + n.slice(1), on: false });
+  $("new").value = ""; save(); draw();
+};
+$("share").onclick = function () {
+  var url = location.origin + location.pathname + "#" + S.items.filter(function (i) { return !i.on; }).map(function (i) { return encodeURIComponent(i.n); }).join(",");
+  if (navigator.share) navigator.share({ title: "Handleliste", url: url }).catch(function () {});
+  else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { $("share").textContent = "Lenke kopiert"; setTimeout(function () { $("share").textContent = "Del"; }, 2000); });
+};
+window.addEventListener("hashchange", load);
+load();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
+</script>
+</body>
+</html>
