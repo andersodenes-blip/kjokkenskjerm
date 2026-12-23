@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kjøkkenskjerm – oppsett</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #d6ddcf; color: #2c5a3e;
+         font-family: Manrope, Roboto, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 17px; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  h2 { font-size: 14px; color: #4d6b58; text-transform: uppercase; letter-spacing: 1.5px; margin: 24px 0 8px; }
+  input { width: 100%; padding: 14px; border-radius: 10px; border: 1px solid #bcc7b4;
+          background: #e4e9dd; color: inherit; font: inherit; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 14px 18px; margin-top: 8px;
+           background: #2c5a3e; color: #ffffff; font-weight: 700; width: 100%; }
+  button:disabled { opacity: .5; }
+  .msg { min-height: 22px; margin-top: 8px; font-size: 15px; color: #4d6b58; }
+  .msg.err { color: #a5553f; }
+  .msg.ok { color: #2c5a3e; }
+  .row { border: 1px solid #bcc7b4; display: flex; align-items: center; gap: 10px; background: #e4e9dd; border-radius: 10px;
+         padding: 10px 12px; margin-bottom: 6px; }
+  .row div { flex: 1; min-width: 0; }
+  .row small { display: block; color: #4d6b58; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row button { width: auto; margin: 0; padding: 10px 14px; background: #7a2e2e; color: #2c5a3e; font-weight: 400; }
+</style>
+</head>
+<body>
+<h1>Kjøkkenskjerm</h1>
+
+<h2>Legg til oppskrift</h2>
+<input id="url" type="url" inputmode="url" placeholder="Lim inn lenken til oppskriften">
+<button id="add">Legg til</button>
+<div id="addMsg" class="msg"></div>
+
+<h2>Oppskrifter på skjermen</h2>
+<div id="list"></div>
+
+<h2>Handleliste</h2>
+<input id="item" type="text" placeholder="Vare, for eksempel Fløte">
+<button id="addItem">Legg til på lista</button>
+<button id="addFav">Legg til som favoritt</button>
+<div id="shopItems" style="margin-top:8px"></div>
+
+<h2>Varer på skjermen (antall ganger kjøpt)</h2>
+<div id="favs"></div>
+
+<h2>Sted for vær</h2>
+<input id="place" type="text" placeholder="For eksempel Drammen">
+<button id="savePlace">Lagre sted</button>
+<div id="placeMsg" class="msg"></div>
+
+<script>
+"use strict";
+function $(id) { return document.getElementById(id); }
+function api(path, body) {
+  return fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+                          : { cache: "no-store" })
+    .then(function (r) { return r.json(); });
+}
+function msg(id, text, cls) { var e = $(id); e.textContent = text; e.className = "msg " + (cls || ""); }
+
+function draw(d) {
+  var box = $("list"); box.innerHTML = "";
+  (d.recipes || []).forEach(function (r) {
+    var row = document.createElement("div"); row.className = "row";
+    var t = document.createElement("div"); t.textContent = r.name;
+    var s = document.createElement("small"); s.textContent = r.source || "Innebygd";
+    t.appendChild(s);
+    var b = document.createElement("button"); b.textContent = "Fjern";
+    b.onclick = function () {
+      if (!confirm("Fjerne «" + r.name + "»?")) return;
+      api("/api/recipe/delete", { id: r.id }).then(draw);
+    };
+    row.appendChild(t); row.appendChild(b); box.appendChild(row);
+  });
+  if (!box.children.length) box.innerHTML = '<div class="msg">Ingen oppskrifter ennå.</div>';
+  var sh = d.shop || { items: [], favs: [] };
+  function rows(id, list, label, body) {
+    var b = $(id); b.innerHTML = "";
+    list.forEach(function (x) {
+      var row = document.createElement("div"); row.className = "row";
+      var t = document.createElement("div"); t.textContent = label(x);
+      var k = document.createElement("button"); k.textContent = "Fjern";
+      k.onclick = function () { api("/api/shop", body(x)).then(draw); };
+      row.appendChild(t); row.appendChild(k); b.appendChild(row);
+    });
+  }
+  rows("shopItems", sh.items, function (i) { return i.name + (i.done ? " (avhuket)" : ""); }, function (i) { return { op: "remove", id: i.id }; });
+  rows("favs", sh.grid || sh.favs, function (f) { var c = (sh.counts || {})[f.toLowerCase()]; return f + (c ? " (" + c.n + ")" : ""); },
+       function (f) { return { op: "unfav", name: f }; });
+  if (d.place) msg("placeMsg", "Viser vær for " + d.place.name + ".", "ok");
+}
+api("/api/data").then(draw);
+
+$("add").onclick = function () {
+  var u = $("url").value.trim();
+  if (!u) return;
+  $("add").disabled = true; msg("addMsg", "Henter oppskriften …");
+  api("/api/recipe", { url: u }).then(function (d) {
+    $("add").disabled = false;
+    if (d.error) { msg("addMsg", d.error, "err"); return; }
+    $("url").value = "";
+    msg("addMsg", "La til «" + d.added + "». Den vises på skjermen innen et halvt minutt.", "ok");
+    draw(d);
+  }).catch(function () { $("add").disabled = false; msg("addMsg", "Fikk ikke kontakt med telefonen.", "err"); });
+};
+function shopAdd(op) {
+  var n = $("item").value.trim();
+  if (!n) return;
+  api("/api/shop", { op: op, name: n }).then(function (d) { $("item").value = ""; draw(d); });
+}
+$("addItem").onclick = function () { shopAdd("add"); };
+$("addFav").onclick = function () { shopAdd("fav"); };
+$("savePlace").onclick = function () {
+  var n = $("place").value.trim();
+  if (!n) return;
+  msg("placeMsg", "Søker …");
+  api("/api/place", { name: n }).then(function (d) {
+    if (d.error) { msg("placeMsg", d.error, "err"); return; }
+    $("place").value = ""; draw(d);
+  }).catch(function () { msg("placeMsg", "Fikk ikke kontakt med telefonen.", "err"); });
+};
+</script>
+</body>
+</html>
