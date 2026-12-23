@@ -3034,10 +3034,10 @@ $("shopSend").onclick = function () {
   try {
     qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
     var q = qrcode(0, "L");
-    q.addData("Handleliste\n" + open.map(function (i) { return "- " + i.name; }).join("\n"));
+    q.addData("https://andersodenes-blip.github.io/kjokkenskjerm/#" + open.map(function (i) { return encodeURIComponent(i.name); }).join(","));
     q.make();
     $("qrImg").innerHTML = q.createSvgTag(Math.max(3, Math.floor(380 / (q.getModuleCount() + 8))), 12);
-    $("qrTxt").textContent = "Skann koden med kameraet på mobilen. Lista kommer opp som tekst du kan kopiere eller dele.";
+    $("qrTxt").textContent = "Skann koden med kameraet på mobilen. Lista åpnes klar til å krysse av i butikken.";
   } catch (e) { $("qrImg").innerHTML = ""; $("qrTxt").textContent = "Lista er for lang for én kode. Huk av eller fjern noen varer."; }
 };
 $("qrClose").onclick = function () { $("qrBox").style.display = "none"; };
