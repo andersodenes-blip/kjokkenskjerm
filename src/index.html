@@ -70,6 +70,7 @@
   #out button { background: none; flex: 1; padding: 11px 0; border-radius: 11px; font-weight: 700; }
   #out button.on { background: #2c5a3e; color: #ffffff; }
   #outMsg { font-size: 13px; line-height: 1.25; font-weight: 600; margin-top: 5px; color: #8c3f2b; }
+  #outMsg.ok { color: #2c5a3e; }
   #radioCtl #stop { flex: 2; background: #a5553f; color: #ffffff; }
 
   /* Vær (i toppfeltet) */
@@ -2706,7 +2707,13 @@ function btPost(b) {
   b.vol = Math.round((ducked ? Math.min(volume, 0.12) : volume) * 100);
   return fetch("/api/bt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })
     .then(function (r) { return r.json(); })
-    .then(function (d) { $("outMsg").textContent = d.error || ""; return d; })
+    .then(function (d) {
+      if (b.op === "vol" && !d.error) return d;
+      $("outMsg").className = d.waiting ? "ok" : "";
+      $("outMsg").textContent = d.error || (d.waiting ? "Kobler til høyttalerne …" : "");
+      if (d.waiting) setTimeout(function () { if ($("outMsg").className === "ok") $("outMsg").textContent = ""; }, 6500);
+      return d;
+    })
     .catch(function () { $("outMsg").textContent = "Fikk ikke kontakt med telefonen."; return { error: 1 }; });
 }
 function drawOut() { $("outNest").className = out === "nest" ? "on" : ""; $("outBt").className = out === "bt" ? "on" : ""; }
@@ -2715,7 +2722,7 @@ function setOut(o) {
   var was = current;
   if (was) silence();
   out = o; store("out", o); drawOut(); $("outMsg").textContent = "";
-  if (was) play(was);
+  if (was) play(was); else if (o === "bt") btPost({ op: "connect" });
 }
 function silence() {
   if (out === "bt") btPost({ op: "stop" });
@@ -2819,7 +2826,7 @@ function pollBt() {
       current = stations.filter(function (s) { return s.url === d.url; })[0] || { name: d.name, url: d.url };
       $("now").textContent = "Spiller: " + current.name; showStations(); drawNow(); pollNow();
     } else if (!d.playing && current && Date.now() - btAt > 5000) {
-      $("outMsg").textContent = "Avspillingen stoppet. Trykk på kanalen igjen.";
+      $("outMsg").className = ""; $("outMsg").textContent = "Avspillingen stoppet. Trykk på kanalen igjen.";
       current = null; $("now").textContent = ""; song = ""; showStations(); drawNow();
     }
   }).catch(function () {});

@@ -407,7 +407,10 @@ def vinyl_update(body):
 
 # ---------- radio fra telefonen (Bluetooth-hoyttaler) ----------
 MPV_SOCK = os.path.join(DIR, "mpv.sock")
-BT = {"proc": None, "name": "", "url": "", "vol": 80}
+BT = {"proc": None, "name": "", "url": "", "vol": 80, "wait": False, "gen": 0}
+# MacroDroid paa telefonen kobler til hoyttalerne naar denne adressen kalles
+BT_WAKE = "http://127.0.0.1:8080/hoyttaler"
+BT_WAKE_WAIT = 6
 BT_LOCK = threading.Lock()
 
 
@@ -423,12 +426,39 @@ def mpv_cmd(*cmd):
         return False
 
 
+def bt_running():
+    return BT["proc"] is not None and BT["proc"].poll() is None
+
+
+def bt_wake():
+    """Ber MacroDroid koble til hoyttalerne. False hvis det ikke er satt opp."""
+    try:
+        return requests.get(BT_WAKE, timeout=2).ok
+    except requests.RequestException:
+        return False
+
+
+def bt_start(gen, delay):
+    time.sleep(delay)
+    with BT_LOCK:
+        if gen != BT["gen"]:
+            return  # stoppet eller byttet kanal mens vi ventet
+        BT["proc"] = subprocess.Popen(
+            ["mpv", "--no-video", "--no-ytdl", "--no-terminal", "--volume=%d" % BT["vol"],
+             "--input-ipc-server=" + MPV_SOCK,
+             "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=10", "--", BT["url"]],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        BT["wait"] = False
+
+
 def bt_state():
-    on = BT["proc"] is not None and BT["proc"].poll() is None
-    return {"playing": on, "name": BT["name"] if on else "", "url": BT["url"] if on else ""}
+    on = BT["wait"] or bt_running()
+    return {"playing": on, "waiting": BT["wait"], "name": BT["name"] if on else "", "url": BT["url"] if on else ""}
 
 
 def bt_stop():
+    BT["gen"] += 1
+    BT["wait"] = False
     p, BT["proc"] = BT["proc"], None
     if p and p.poll() is None:
         p.terminate()
@@ -450,13 +480,15 @@ def bt_op(body):
                 raise Problem("Ugyldig radioadresse.")
             if not shutil.which("mpv"):
                 raise Problem("Avspilleren mangler på telefonen. Kjør i Termux: pkg install mpv")
+            waiting, running = BT["wait"], bt_running()
             bt_stop()
             BT.update(name=clean(str(body.get("name", "")))[:60], url=url)
-            BT["proc"] = subprocess.Popen(
-                ["mpv", "--no-video", "--no-ytdl", "--no-terminal", "--volume=%d" % BT["vol"],
-                 "--input-ipc-server=" + MPV_SOCK,
-                 "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=10", "--", url],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            woke = not running and (waiting or bt_wake())
+            BT["wait"] = True
+            threading.Thread(target=bt_start, args=(BT["gen"], BT_WAKE_WAIT if woke else 0), daemon=True).start()
+            return dict(bt_state(), waiting=woke)
+        elif op == "connect":
+            bt_wake()
         elif op == "stop":
             bt_stop()
         elif op == "vol":
