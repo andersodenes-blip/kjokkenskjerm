@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d1611">
+<title>Platelytter</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 28px 20px; background: #0d1611; color: #dfe8da; font: 600 18px Manrope, Roboto, system-ui, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  p { margin: 0 0 18px; line-height: 1.5; color: #a9baaa; }
+  button { width: 100%; padding: 20px; border: 0; border-radius: 14px; background: #7fb08c; color: #0d1611; font: inherit; font-weight: 800; font-size: 20px; }
+  button.on { background: #22332a; color: #dfe8da; }
+  #meter { height: 10px; border-radius: 5px; background: #22332a; overflow: hidden; margin: 20px 0 10px; }
+  #lvl { height: 100%; width: 0; background: #7fb08c; }
+  #st { min-height: 54px; }
+  #hit { font-size: 24px; font-weight: 800; color: #fff; margin-bottom: 20px; line-height: 1.3; }
+  h2 { font-size: 16px; color: #a9baaa; margin: 28px 0 6px; }
+  #log div { padding: 9px 0; border-top: 1px solid #22332a; }
+  .err { color: #f0a58f; }
+</style>
+</head>
+<body>
+<h1>Platelytter</h1>
+<p>Legg telefonen ved høyttaleren. Låten vises på kjøkkenskjermen mens platen går.</p>
+<button id="go">Start lytting</button>
+<div id="meter"><div id="lvl"></div></div>
+<p id="st" aria-live="polite"></p>
+<div id="hit"></div>
+<h2 id="lh" hidden>Sist spilt</h2>
+<div id="log"></div>
+<script>
+"use strict";
+/* Lydfingeravtrykk. Portert fra ShazamIO 0.4 (MIT, github.com/dotX12/ShazamIO), som bygger paa SongRec.
+   Bare fingeravtrykket forlater telefonen, aldri selve lyden. */
+var HANN = new Float64Array(2048);
+for (var h = 0; h < 2048; h++) HANN[h] = 0.5 - 0.5 * Math.cos(2 * Math.PI * (h + 1) / 2049);
+var COS = new Float64Array(1024), SIN = new Float64Array(1024), REV = new Uint16Array(2048);
+for (h = 0; h < 1024; h++) { COS[h] = Math.cos(2 * Math.PI * h / 2048); SIN[h] = -Math.sin(2 * Math.PI * h / 2048); }
+for (h = 0; h < 2048; h++) { var r = 0; for (var k = 0; k < 11; k++) if (h >> k & 1) r |= 1 << (10 - k); REV[h] = r; }
+var RE = new Float64Array(2048), IM = new Float64Array(2048);
+function fft() {
+  for (var size = 2; size <= 2048; size *= 2) {
+    var half = size / 2, step = 2048 / size;
+    for (var i = 0; i < 2048; i += size) for (var j = 0, t = 0; j < half; j++, t += step) {
+      var a = i + j, b = a + half, x = RE[b] * COS[t] - IM[b] * SIN[t], y = RE[b] * SIN[t] + IM[b] * COS[t];
+      RE[b] = RE[a] - x; IM[b] = IM[a] - y; RE[a] += x; IM[a] += y;
+    }
+  }
+}
+var NEI = [-10, -7, -4, -3, 1, 2, 5, 8], OTH = [-53, -45, 165, 172, 179, 186, 193, 200, 214, 221, 228, 235, 242, 249];
+function fingerprint(pcm) {
+  var ring = new Float64Array(2048), rp = 0, F = [], S = [], pos = 0, n = 0, peaks = {}, total = 0, samples = 0, i;
+  for (i = 0; i < 256; i++) { F.push(new Float64Array(1025)); S.push(new Float64Array(1025)); }
+  function mag(v) { return Math.log(Math.max(1 / 64, v)) * 1477.3 + 6144; }
+  for (var p = 0; p + 128 <= pcm.length && (samples / 16000 < 3.1 || total < 255); p += 128) {
+    samples += 128;
+    for (i = 0; i < 128; i++) ring[rp + i] = pcm[p + i];
+    rp = (rp + 128) % 2048;
+    for (i = 0; i < 2048; i++) { var q = REV[i]; RE[i] = HANN[q] * ring[(rp + q) % 2048]; IM[i] = 0; }
+    fft();
+    var f = F[pos], sp = new Float64Array(1025);
+    for (i = 0; i < 1025; i++) f[i] = Math.max((RE[i] * RE[i] + IM[i] * IM[i]) / 131072, 1e-10);
+    for (i = 0; i < 1025; i++) sp[i] = i < 1022 ? Math.max(f[i], f[i + 1], f[i + 2]) : f[i];
+    var s1 = S[(pos + 255) % 256], s3 = S[(pos + 253) % 256], s6 = S[(pos + 250) % 256];
+    for (i = 0; i < 1025; i++) { var m = Math.max(sp[i], s1[i]); s1[i] = m; m = Math.max(m, s3[i]); s3[i] = m; s6[i] = Math.max(m, s6[i]); }
+    S[pos] = sp; pos = (pos + 1) % 256; n++;
+    if (n < 46) continue;
+    var a = F[(pos + 210) % 256], b = S[(pos + 207) % 256];
+    for (var c = 10; c < 1015; c++) {
+      if (a[c] < 1 / 64 || a[c] < b[c - 1]) continue;
+      var mx = 0;
+      for (i = 0; i < 8; i++) mx = Math.max(mx, b[c + NEI[i]]);
+      if (a[c] <= mx) continue;
+      for (i = 0; i < 14; i++) mx = Math.max(mx, S[(pos + OTH[i] + 256) % 256][c - 1]);
+      if (a[c] <= mx) continue;
+      var m0 = mag(a[c]), m1 = mag(a[c - 1]), m2 = mag(a[c + 1]), v = m0 * 2 - m1 - m2;
+      if (v <= 0) continue;
+      var bin = c * 64 + (m2 - m1) * 32 / v, hz = bin * (8000 / 65536);
+      var band = hz > 250 && hz < 520 ? 0 : hz > 520 && hz < 1450 ? 1 : hz > 1450 && hz < 3500 ? 2 : -1;
+      if (band < 0) continue;
+      (peaks[band] = peaks[band] || []).push([n - 46, Math.floor(m0), Math.floor(bin)]); total++;
+    }
+  }
+  return { bytes: pack(peaks, samples), ms: Math.floor(samples / 16), peaks: total };
+}
+var CRC = []; for (h = 0; h < 256; h++) { var cc = h; for (k = 0; k < 8; k++) cc = cc & 1 ? 0xEDB88320 ^ (cc >>> 1) : cc >>> 1; CRC.push(cc >>> 0); }
+function pack(peaks, samples) {
+  var o = [];
+  function u32(v) { o.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255); }
+  u32(0xcafe2580); u32(0); u32(0); u32(0x94119c00); u32(0); u32(0); u32(0); u32(3 << 27); u32(0); u32(0);
+  u32(samples + 3840); u32((15 << 19) + 0x40000);
+  u32(0x40000000); u32(0);
+  Object.keys(peaks).sort().forEach(function (b) {
+    var d = [], at = 0;
+    peaks[b].forEach(function (p) {
+      if (p[0] - at >= 255) { d.push(255, p[0] & 255, p[0] >> 8 & 255, p[0] >> 16 & 255, p[0] >>> 24); at = p[0]; }
+      d.push(p[0] - at, p[1] & 255, p[1] >> 8 & 255, p[2] & 255, p[2] >> 8 & 255); at = p[0];
+    });
+    u32(0x60030040 + +b); u32(d.length); o = o.concat(d);
+    while (o.length % 4) o.push(0);
+  });
+  function set(i, v) { o[i] = v & 255; o[i + 1] = v >>> 8 & 255; o[i + 2] = v >>> 16 & 255; o[i + 3] = v >>> 24 & 255; }
+  set(8, o.length - 48); set(52, o.length - 48);
+  var c = 0xFFFFFFFF; for (var i = 8; i < o.length; i++) c = CRC[(c ^ o[i]) & 255] ^ (c >>> 8);
+  set(4, ~c >>> 0);
+  return o;
+}
+if (typeof module !== "undefined") module.exports = fingerprint;
+
+if (typeof document !== "undefined") (function () {
+  function $(i) { return document.getElementById(i); }
+  var LEN = 12 * 16000, buf = new Int16Array(LEN), got = 0, ctx = null, stream = null, lock = null;
+  var wait = LEN, quiet = 0, wasQuiet = false, misses = 0, busy = false;
+  function say(t, err) { $("st").textContent = t; $("st").className = err ? "err" : ""; }
+  function post(b) {
+    return fetch("/api/vinyl", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })
+      .then(function (r) { return r.json(); });
+  }
+  function show(d) {
+    var v = d.now;
+    $("hit").textContent = v ? v.title + " – " + v.artist : "";
+    var l = $("log"); l.innerHTML = ""; $("lh").hidden = !(d.log || []).length;
+    (d.log || []).forEach(function (x) { var e = document.createElement("div"); e.textContent = x.title + " – " + x.artist; l.appendChild(e); });
+  }
+  // Alt styres av lydstroemmen og ikke av klokker, for nettleseren bremser klokker i bakgrunnen.
+  function onAudio(f) {
+    var sum = 0;
+    for (var i = 0; i < f.length; i++) sum += f[i] * f[i];
+    var rms = Math.sqrt(sum / f.length), db = 20 * Math.log10(rms + 1e-9);
+    buf.copyWithin(0, f.length);
+    for (i = 0; i < f.length; i++) buf[LEN - f.length + i] = Math.max(-32768, Math.min(32767, Math.round(f[i] * 32767)));
+    $("lvl").style.width = Math.max(0, Math.min(100, (db + 70) * 1.6)) + "%";
+    quiet = db < -58 ? quiet + f.length : 0;
+    if (quiet > 30 * 16000) {
+      if (!wasQuiet) { wasQuiet = true; misses = 0; got = 0; wait = LEN; say("Venter på musikk …"); post({ silent: true }).then(show).catch(function () {}); }
+      return;
+    }
+    if (wasQuiet && quiet) return;
+    if (wasQuiet) { wasQuiet = false; say("Hører noe. Lytter …"); }
+    got += f.length;
+    if (got < wait || busy) return;
+    got = 0; busy = true;
+    var fp = fingerprint(buf);
+    if (fp.peaks < 20) { busy = false; wait = 8 * 16000; say("Lyden er svak. Flytt telefonen nærmere høyttaleren."); return; }
+    post({ sig: btoa(String.fromCharCode.apply(null, fp.bytes)), ms: fp.ms }).then(function (d) {
+      busy = false;
+      if (d.error) { wait = 60 * 16000; say(d.error, true); return; }
+      show(d);
+      if (d.hit) { misses = 0; wait = 25 * 16000; say("Kjente igjen låten. Sjekker igjen om litt."); }
+      else { misses++; wait = Math.min(40, 6 + misses * 5) * 16000; say("Fant ikke låten. Prøver igjen …"); }
+    }).catch(function () { busy = false; wait = 20 * 16000; say("Får ikke kontakt med kjøkkenserveren. Kjører Termux?", true); });
+  }
+  function keepOn() { if (stream && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { lock = l; }).catch(function () {}); }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { keepOn(); if (ctx) ctx.resume(); } });
+  function stop() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    if (ctx) ctx.close();
+    if (lock) lock.release();
+    stream = ctx = lock = null; $("go").textContent = "Start lytting"; $("go").className = ""; $("lvl").style.width = 0; say("");
+    post({ silent: true }).then(show).catch(function () {});
+  }
+  $("go").onclick = function () {
+    if (stream) { stop(); return; }
+    if (!navigator.mediaDevices) { say("Mikrofonen virker bare når siden åpnes på selve Flip-en: http://localhost:8090/lytt", true); return; }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } }).then(function (s) {
+      stream = s; ctx = new AudioContext({ sampleRate: 16000 });
+      s.getAudioTracks()[0].onended = function () { if (stream) { stop(); say("Mikrofonen ble slått av. Trykk Start for å lytte igjen.", true); } };
+      var src = "registerProcessor('p',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}" +
+        "process(i){var c=i[0][0];if(c){this.b.set(c,this.n);this.n+=c.length;if(this.n>=4096){this.port.postMessage(this.b.slice());this.n=0}}return true}})";
+      return ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: "text/javascript" }))).then(function () {
+        var w = new AudioWorkletNode(ctx, "p"); w.port.onmessage = function (e) { if (stream) onAudio(e.data); };
+        ctx.createMediaStreamSource(s).connect(w); w.connect(ctx.destination);
+        got = 0; wait = LEN; quiet = 0; wasQuiet = false; misses = 0;
+        $("go").textContent = "Stopp lytting"; $("go").className = "on"; say("Lytter. Første svar kommer etter omtrent 15 sekunder."); keepOn();
+      });
+    }).catch(function (e) {
+      if (stream) stop();
+      say(e && e.name === "NotAllowedError" ? "Du må gi nettleseren lov til å bruke mikrofonen." : "Fikk ikke startet mikrofonen.", true);
+    });
+  };
+  fetch("/api/vinyl", { cache: "no-store" }).then(function (r) { return r.json(); }).then(show).catch(function () {});
+})();
+</script>
+</body>
+</html>

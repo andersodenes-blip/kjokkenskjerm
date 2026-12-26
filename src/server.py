@@ -2,6 +2,7 @@
 """Kjokkenskjerm: liten webserver for Nest Hub-siden.
 
 /        kjokkensiden (castes til skjermen)
+/lytt    platelytter: kjenner igjen laaten som spilles (aapnes paa selve telefonen)
 /admin   oppsett fra mobilen: legg til oppskrifter via lenke, velg sted for vaer
 Data lagres i data.json ved siden av denne filen.
 """
@@ -30,6 +31,7 @@ UA = {
 
 INDEX_HTML = base64.b64decode("@@INDEX@@")
 ADMIN_HTML = base64.b64decode("@@ADMIN@@")
+LYTT_HTML = base64.b64decode("@@LYTT@@")
 
 SEED = [
     {"name": "Vafler", "base": 10, "unit": "plater",
@@ -328,6 +330,78 @@ def now_playing(ch):
     return out
 
 
+# ---------- platelytter ----------
+VINYL = {"now": None, "misses": 0, "last": 0}
+VINYL_LOG = os.path.join(DIR, "plater.json")
+SHAZAM = "https://amp.shazam.com/discovery/v5/en-US/NO/iphone/-/tag/%s/%s"
+
+
+def vinyl_log():
+    try:
+        with open(VINYL_LOG, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def vinyl_state(hit=False):
+    if VINYL["now"] and time.time() - VINYL["last"] > 240:
+        VINYL["now"] = None
+    return {"now": VINYL["now"], "hit": hit, "log": vinyl_log()[-6:][::-1]}
+
+
+def identify(sig, ms):
+    """Slaar opp et lydfingeravtrykk hos Shazam (uoffisielt). None betyr ukjent laat."""
+    if not re.fullmatch(r"[A-Za-z0-9+/=]{64,9000}", sig):
+        raise Problem("Ugyldig lydprøve.")
+    body = {"timezone": "Europe/Oslo", "timestamp": int(time.time() * 1000), "context": {}, "geolocation": {},
+            "signature": {"uri": "data:audio/vnd.shazam.sig;base64," + sig, "samplems": ms}}
+    try:
+        r = requests.post(SHAZAM % (str(uuid.uuid4()).upper(), str(uuid.uuid4()).upper()), json=body, timeout=12,
+                          params={"sync": "true", "webv3": "true", "sampling": "true", "connected": "",
+                                  "shazamapiversion": "v3", "sharehub": "true", "hubv5minorversion": "v5.1",
+                                  "hidelb": "true", "video": "v3"},
+                          headers={"X-Shazam-Platform": "IPHONE", "X-Shazam-AppVersion": "14.1.0", "Accept": "*/*",
+                                   "Accept-Language": "en-US", "User-Agent": UA["User-Agent"]})
+    except requests.RequestException:
+        raise Problem("Får ikke kontakt med Shazam. Er telefonen på nett?")
+    if r.status_code != 200:
+        raise Problem("Shazam svarte med feil %d. Prøver igjen om et minutt." % r.status_code)
+    try:
+        t = r.json().get("track") or {}
+    except ValueError:
+        raise Problem("Shazam ga et uventet svar. Prøver igjen om et minutt.")
+    if not t.get("title"):
+        return None
+    meta = {m.get("title"): m.get("text") for x in t.get("sections") or [] for m in x.get("metadata") or []}
+    cover = (t.get("images") or {}).get("coverart") or ""
+    return {"title": clean(t["title"])[:100], "artist": clean(t.get("subtitle") or "")[:100],
+            "album": clean(meta.get("Album") or "")[:100], "year": clean(meta.get("Released") or "")[:10],
+            "cover": cover if cover.startswith("https://") else ""}
+
+
+def vinyl_update(body):
+    if body.get("silent"):
+        VINYL.update(now=None, misses=0)
+        return vinyl_state()
+    hit = identify(str(body.get("sig", "")), int(body.get("ms") or 0))
+    if not hit:
+        VINYL["misses"] += 1
+        if VINYL["misses"] >= 4:
+            VINYL["now"] = None
+        return vinyl_state()
+    old = VINYL["now"] or {}
+    VINYL.update(now=hit, misses=0, last=time.time())
+    if (old.get("title"), old.get("artist")) != (hit["title"], hit["artist"]):
+        with LOCK:
+            log = vinyl_log()
+            log.append({"t": int(time.time()), "title": hit["title"], "artist": hit["artist"], "album": hit["album"]})
+            with open(VINYL_LOG + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(log[-3000:], f, ensure_ascii=False)
+            os.replace(VINYL_LOG + ".tmp", VINYL_LOG)
+    return vinyl_state(True)
+
+
 # ---------- webserver ----------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -349,6 +423,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(INDEX_HTML, "text/html; charset=utf-8")
         elif path.rstrip("/") == "/admin":
             self.send(ADMIN_HTML, "text/html; charset=utf-8")
+        elif path.rstrip("/") == "/lytt":
+            self.send(LYTT_HTML, "text/html; charset=utf-8")
+        elif path == "/api/vinyl":
+            self.send(vinyl_state())
         elif path == "/api/now":
             q = urlparse(self.path).query
             m = re.search(r"(?:^|&)ch=([^&]*)", q)
@@ -386,6 +464,8 @@ class Handler(BaseHTTPRequestHandler):
                     shop_op(d, body)
                     save_data(d)
                 self.send(d)
+            elif path == "/api/vinyl":
+                self.send(vinyl_update(body))
             elif path == "/api/place":
                 place = find_place(str(body.get("name", "")).strip())
                 with LOCK:
