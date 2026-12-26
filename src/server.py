@@ -11,6 +11,9 @@ import html
 import json
 import os
 import re
+import shutil
+import socket
+import subprocess
 import threading
 import time
 import uuid
@@ -402,6 +405,65 @@ def vinyl_update(body):
     return vinyl_state(True)
 
 
+# ---------- radio fra telefonen (Bluetooth-hoyttaler) ----------
+MPV_SOCK = os.path.join(DIR, "mpv.sock")
+BT = {"proc": None, "name": "", "url": "", "vol": 80}
+BT_LOCK = threading.Lock()
+
+
+def mpv_cmd(*cmd):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(2)
+            c.connect(MPV_SOCK)
+            c.sendall(json.dumps({"command": list(cmd)}).encode() + b"\n")
+            c.recv(500)
+        return True
+    except OSError:
+        return False
+
+
+def bt_state():
+    on = BT["proc"] is not None and BT["proc"].poll() is None
+    return {"playing": on, "name": BT["name"] if on else "", "url": BT["url"] if on else ""}
+
+
+def bt_stop():
+    p, BT["proc"] = BT["proc"], None
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+def bt_op(body):
+    op = body.get("op")
+    with BT_LOCK:
+        if "vol" in body:
+            BT["vol"] = max(0, min(100, int(body["vol"])))
+        if op == "play":
+            url = str(body.get("url", ""))
+            if not re.match(r"https?://", url):
+                raise Problem("Ugyldig radioadresse.")
+            if not shutil.which("mpv"):
+                raise Problem("Avspilleren mangler på telefonen. Kjør i Termux: pkg install mpv")
+            bt_stop()
+            BT.update(name=clean(str(body.get("name", "")))[:60], url=url)
+            BT["proc"] = subprocess.Popen(
+                ["mpv", "--no-video", "--no-ytdl", "--no-terminal", "--volume=%d" % BT["vol"],
+                 "--input-ipc-server=" + MPV_SOCK,
+                 "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=10", "--", url],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif op == "stop":
+            bt_stop()
+        elif op == "vol":
+            mpv_cmd("set_property", "volume", BT["vol"])
+        return bt_state()
+
+
 # ---------- webserver ----------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -427,6 +489,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(LYTT_HTML, "text/html; charset=utf-8")
         elif path == "/api/vinyl":
             self.send(vinyl_state())
+        elif path == "/api/bt":
+            self.send(bt_state())
         elif path == "/api/now":
             q = urlparse(self.path).query
             m = re.search(r"(?:^|&)ch=([^&]*)", q)
@@ -464,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
                     shop_op(d, body)
                     save_data(d)
                 self.send(d)
+            elif path == "/api/bt":
+                self.send(bt_op(body))
             elif path == "/api/vinyl":
                 self.send(vinyl_update(body))
             elif path == "/api/place":
@@ -482,4 +548,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    mpv_cmd("quit")  # stopper radio som henger igjen etter forrige oppstart
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

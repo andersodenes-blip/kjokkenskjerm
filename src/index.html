@@ -55,7 +55,7 @@
   /* Radio */
   #stations { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
   .st {
-    position: relative; padding: 0 8px 0 14px; height: 92px; background: #e4e9dd; border: 1px solid #bcc7b4;
+    position: relative; padding: 0 8px 0 14px; height: 79px; background: #e4e9dd; border: 1px solid #bcc7b4;
     border-left: 9px solid var(--c); border-radius: 14px; font-size: 19px; font-weight: 800; text-align: left; line-height: 1.15; overflow: hidden;
   }
   .st.on { background: var(--c); border-color: var(--c); color: #ffffff; }
@@ -66,6 +66,10 @@
   @keyframes eq { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
   #radioCtl { display: flex; gap: 6px; margin: 8px 0 0; }
   #radioCtl button { flex: 1; padding: 9px 0; background: #c7d1c0; border-radius: 12px; font-size: 18px; font-weight: 700; }
+  #out { display: flex; margin-top: 10px; background: #c7d1c0; border-radius: 14px; padding: 4px; }
+  #out button { background: none; flex: 1; padding: 11px 0; border-radius: 11px; font-weight: 700; }
+  #out button.on { background: #2c5a3e; color: #ffffff; }
+  #outMsg { font-size: 13px; line-height: 1.25; font-weight: 600; margin-top: 5px; color: #8c3f2b; }
   #radioCtl #stop { flex: 2; background: #a5553f; color: #ffffff; }
 
   /* Vær (i toppfeltet) */
@@ -285,6 +289,8 @@
         <button id="stop">Stopp</button>
         <button id="volUp">+</button>
       </div>
+      <div id="out"><button id="outNest">Nest</button><button id="outBt">Bluetooth</button></div>
+      <div id="outMsg"></div>
     </section>
 
     <section>
@@ -2694,7 +2700,31 @@ var FAVS = [
   ["NRK Super", [/^nrk (radio )?super/i, /nrk.*super/i], "radio_super"]
 ];
 
-function applyVolume() { audio.volume = ducked ? Math.min(volume, 0.12) : volume; }
+/* Lyden kan spilles her paa skjermen eller fra telefonen, som er koblet til Bluetooth-hoyttalerne */
+var out = load("out") === "bt" ? "bt" : "nest";
+function btPost(b) {
+  b.vol = Math.round((ducked ? Math.min(volume, 0.12) : volume) * 100);
+  return fetch("/api/bt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { $("outMsg").textContent = d.error || ""; return d; })
+    .catch(function () { $("outMsg").textContent = "Fikk ikke kontakt med telefonen."; return { error: 1 }; });
+}
+function drawOut() { $("outNest").className = out === "nest" ? "on" : ""; $("outBt").className = out === "bt" ? "on" : ""; }
+function setOut(o) {
+  if (o === out) return;
+  var was = current;
+  if (was) silence();
+  out = o; store("out", o); drawOut(); $("outMsg").textContent = "";
+  if (was) play(was);
+}
+function silence() {
+  if (out === "bt") btPost({ op: "stop" });
+  else { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+}
+function applyVolume() {
+  audio.volume = ducked ? Math.min(volume, 0.12) : volume;
+  if (out === "bt" && current) btPost({ op: "vol" });
+}
 applyVolume();
 
 function pickFavs(list) {
@@ -2752,15 +2782,22 @@ fetchStations(0);
 
 function play(s) {
   current = s;
-  audio.src = s.url;
-  applyVolume();
-  var p = audio.play();
-  if (p && p.catch) p.catch(function () { $("now").textContent = "Fikk ikke spilt " + s.name; });
+  if (out === "bt") {
+    btAt = Date.now();
+    btPost({ op: "play", url: s.url, name: s.name }).then(function (d) {
+      if (d.error && current === s) { current = null; $("now").textContent = ""; showStations(); drawNow(); }
+    });
+  } else {
+    audio.src = s.url;
+    applyVolume();
+    var p = audio.play();
+    if (p && p.catch) p.catch(function () { $("now").textContent = "Fikk ikke spilt " + s.name; });
+  }
   $("now").textContent = "Spiller: " + s.name;
   showStations(); song = ""; drawNow(); pollNow();
 }
 $("stop").onclick = function () {
-  audio.pause(); audio.removeAttribute("src"); audio.load();
+  silence();
   current = null; $("now").textContent = ""; showStations(); song = ""; drawNow();
 };
 $("volUp").onclick = function () { volume = Math.min(1, volume + 0.1); applyVolume(); };
@@ -2768,6 +2805,27 @@ $("volDown").onclick = function () { volume = Math.max(0, volume - 0.1); applyVo
 audio.addEventListener("error", function () {
   if (current) $("now").textContent = "Fikk ikke spilt " + current.name;
 });
+
+$("outNest").onclick = function () { setOut("nest"); };
+$("outBt").onclick = function () { setOut("bt"); };
+drawOut();
+/* Spiller telefonen allerede naar siden lastes paa nytt, henter vi fram kanalen igjen */
+function pollBt() {
+  if (out !== "bt") return;
+  var had = current;
+  getJSON("/api/bt").then(function (d) {
+    if (out !== "bt" || current !== had) return;
+    if (d.playing && !current) {
+      current = stations.filter(function (s) { return s.url === d.url; })[0] || { name: d.name, url: d.url };
+      $("now").textContent = "Spiller: " + current.name; showStations(); drawNow(); pollNow();
+    } else if (!d.playing && current && Date.now() - btAt > 5000) {
+      $("outMsg").textContent = "Avspillingen stoppet. Trykk på kanalen igjen.";
+      current = null; $("now").textContent = ""; song = ""; showStations(); drawNow();
+    }
+  }).catch(function () {});
+}
+var btAt = 0;
+setInterval(pollBt, 10000);
 
 /* ---------- Nå spilles (tittel/artist for NRK-kanaler, via telefonen) ---------- */
 var song = "";
@@ -2778,6 +2836,7 @@ function drawNow() {
   $("amb").classList[vinyl && !current ? "add" : "remove"]("vin");
 }
 /* Platen som spilles, funnet av platelytteren paa telefonen (/lytt) */
+setTimeout(pollBt, 1500);
 var vinyl = null;
 function pollVinyl() {
   getJSON("/api/vinyl").then(function (d) {
