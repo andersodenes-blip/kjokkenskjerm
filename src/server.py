@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 import requests
 
 PORT = 8090
+VERSION = "@@VERSION@@"
 DIR = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(DIR, "data.json")
 LOCK = threading.Lock()
@@ -521,6 +522,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(LYTT_HTML, "text/html; charset=utf-8")
         elif path == "/api/vinyl":
             self.send(vinyl_state())
+        elif path == "/api/version":
+            self.send({"version": VERSION})
         elif path == "/api/bt":
             self.send(bt_state())
         elif path == "/api/now":

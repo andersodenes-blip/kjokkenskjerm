@@ -3158,6 +3158,16 @@ $("qrClose").onclick = function () { $("qrBox").style.display = "none"; };
 
 poll(); setInterval(poll, 20000);
 
+/* Laster siden paa nytt av seg selv naar telefonen har faatt ny versjon, men aldri midt i noe */
+var VERSION = "@@VERSION@@";
+setInterval(function () {
+  getJSON("/api/version").then(function (d) {
+    var b = document.body.classList;
+    if (!d.version || d.version === VERSION || timers.length || (current && out === "nest") || b.contains("full") || b.contains("shop")) return;
+    location.replace("/?v=" + Date.now());
+  }).catch(function () {});
+}, 15000);
+
 /* ---------- Klokker ---------- */
 var timers = [], nextId = 1, actx = null, beepInt = null;
 

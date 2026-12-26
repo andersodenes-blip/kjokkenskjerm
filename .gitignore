@@ -2,3 +2,4 @@ data.json
 __pycache__/
 plater.json
 mpv.sock
+server.log

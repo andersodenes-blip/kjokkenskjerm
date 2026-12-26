@@ -6,8 +6,19 @@ for p in $(pgrep -f 'start\.sh'); do [ "$p" != "$$" ] && [ "$p" != "$PPID" ] && 
 pkill -f 'python.*kjokken\.py' 2>/dev/null
 command -v termux-wake-lock >/dev/null && termux-wake-lock
 sleep 1
-(cd ~/kjokken && exec python kjokken.py >/dev/null 2>&1) &
-sleep 2
+(cd ~/kjokken && exec python kjokken.py >server.log 2>&1) &
+V=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 1
+  V=$(curl -s --noproxy '*' -m 2 http://127.0.0.1:8090/api/version | sed -n 's/.*"version": "\([^"]*\)".*/\1/p')
+  [ -n "$V" ] && break
+done
+if [ -z "$V" ]; then
+  echo "FEIL: Kjokkenserveren startet ikke. Send skjermbilde av dette:"
+  tail -5 ~/kjokken/server.log
+  exit 1
+fi
+echo "Versjon: $V"
 
 HUB=$(cat ~/.hub 2>/dev/null)
 min_ip() { python -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.connect(('8.8.8.8',80));print(s.getsockname()[0])" 2>/dev/null; }
@@ -21,6 +32,8 @@ finn_hub() {
 }
 vis() { [ -n "$HUB" ] && IP=$(min_ip) && [ -n "$IP" ] && catt -d "$HUB" cast_site "http://$IP:8090/?v=$(date +%s)" 2>/dev/null; }
 
+# Lukker den gamle siden foerst, saa skjermen ikke blir hengende paa den
+[ -n "$HUB" ] && catt -d "$HUB" stop >/dev/null 2>&1
 echo "Oppsett fra mobilen: http://$(min_ip):8090/admin"
 n=0
 until vis || { finn_hub && vis; }; do
